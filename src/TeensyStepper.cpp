@@ -4,15 +4,13 @@
 /* ===== Trampoline table for per-instance timers ===== */
 TeensyStepper* TeensyStepper::_instances[TeensyStepper::MAX_INSTANCES] = { nullptr };
 
-// Per-instance trampoline functions (one per possible instance). Each calls the
-// corresponding instance's isrHandler() if present.
-static void trampoline0() { if (TeensyStepper::_instances[0]) TeensyStepper::_instances[0]->isrHandler(); }
-static void trampoline1() { if (TeensyStepper::_instances[1]) TeensyStepper::_instances[1]->isrHandler(); }
-static void trampoline2() { if (TeensyStepper::_instances[2]) TeensyStepper::_instances[2]->isrHandler(); }
-static void trampoline3() { /* removed - reserved for future use */ }
+// Static trampoline functions (private, class-scoped)
+void TeensyStepper::trampoline0() { if (TeensyStepper::_instances[0]) TeensyStepper::_instances[0]->isrHandler(); }
+void TeensyStepper::trampoline1() { if (TeensyStepper::_instances[1]) TeensyStepper::_instances[1]->isrHandler(); }
+void TeensyStepper::trampoline2() { if (TeensyStepper::_instances[2]) TeensyStepper::_instances[2]->isrHandler(); }
 
-static void (*const trampoline_table[])(void) = {
-    trampoline0, trampoline1, trampoline2
+void (*const TeensyStepper::trampoline_table[TeensyStepper::MAX_INSTANCES])(void) = {
+    TeensyStepper::trampoline0, TeensyStepper::trampoline1, TeensyStepper::trampoline2
 };
 
 /* ===== Constructor ===== 
@@ -56,7 +54,7 @@ TeensyStepper::~TeensyStepper() {
 // start the per-instance timer using the prebuilt trampoline table
 void TeensyStepper::startTimer(int microseconds) {
     if (_instance_index < 0 || _instance_index >= MAX_INSTANCES) return;
-    _timer.begin(trampoline_table[_instance_index], microseconds);
+    _timer.begin(TeensyStepper::trampoline_table[_instance_index], microseconds);
 }
 
 /// @brief Sets motor direction with datasheet-required hold time.
@@ -143,7 +141,7 @@ bool TeensyStepper::calcTimervalues(uint32_t v,uint32_t a,uint32_t v_min)
 /// Adjusts the position offset so that the next getPosition() call equals pos.
 /// @param pos Absolute position value to set
 void TeensyStepper::setPosition(int32_t pos) {
-    _posOffset=pos-_pos;
+    _posOffset=pos*2-_pos;
 }
 
 /// @brief Moves stepper at constant slow speed without acceleration ramp.
@@ -182,7 +180,7 @@ void TeensyStepper::NotStopp(){
 }
 
 void TeensyStepper::moveToPosition(int32_t pos) {
-    _posSoll=pos-_posOffset;
+    _posSoll=pos*2-_posOffset;
     int32_t value_i=commands[_command_index].value_i; // current timer index
     switch (commands[_command_index].type)
     {

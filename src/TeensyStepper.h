@@ -46,14 +46,13 @@ public:
 
     /// @brief Reads the current stepper position including offset.
     /// @return Current absolute position value
-    int32_t getPosition() const { return _pos + _posOffset; }
+    int32_t getPosition() const { return (_pos + _posOffset)/2; }
 
     /// @brief Stops all motion immediately and resets command queue.
     /// Disables the timer interrupt and clears pending movement commands.
     void NotStopp();
-    
 
-   
+    bool isMoving() const { return commands[_command_index].type != 'n'; } // true if a command is active
 
 private:
     uint8_t _stepPin;                               ///< GPIO pin connected to stepper driver STEP input
@@ -64,16 +63,30 @@ private:
     
     /// @brief Sets the motor direction (1 or -1)
     void setDirection(int8_t dir);
-    
+
     /// @brief Instance-based interrupt service routine handler
     void isrHandler();
     
-    // Note: per-instance IntervalTimer is used. A small trampoline table in the .cpp
-    // maps hardware timer callbacks to the correct instance.
+    // Note: per-instance IntervalTimer is used. Static trampoline functions
+    // route hardware timer callbacks to the correct instance.
+    
+    /// @brief Static trampoline functions for per-instance timer callbacks
+    static void trampoline0();
+    static void trampoline1();
+    static void trampoline2();
+    
+    /// @brief Maximum number of simultaneous `TeensyStepper` instances supported by trampolines
+    static const int MAX_INSTANCES = 3;
+    
+    /// @brief Static array holding pointers to all active instances (for ISR trampoline routing)
+    static TeensyStepper* _instances[MAX_INSTANCES];
+    
+    /// @brief Trampoline function pointer table indexed by instance
+    static void (*const trampoline_table[MAX_INSTANCES])(void);
     
     // ===== Motion Parameters =====
     uint32_t _v_default=10'000;                     ///< Default max velocity (microsteps/s)
-    uint32_t _a_default=100'000;                    ///< Default acceleration (microsteps/s²)
+    uint32_t _a_default=50'000;                    ///< Default acceleration (microsteps/s²)
     uint32_t _v_min=5000;                           ///< Minimum velocity (flanks/s, ~0.5 µsteps/s)
     uint32_t _v_max=100'000;                        ///< Maximum velocity limit (flanks/s)
     uint32_t _a_max=1'000'000;                      ///< Maximum acceleration limit (flanks/s²)
@@ -99,8 +112,5 @@ private:
 
     /// @brief Start the per-instance timer with the specified interval (microseconds)
     void startTimer(int microseconds);
-
-    /// @brief Maximum number of simultaneous `TeensyStepper` instances supported by trampolines
-    static const int MAX_INSTANCES = 3;
     
 };
