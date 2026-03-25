@@ -109,7 +109,9 @@ bool TeensyStepper::calcTimervalues(uint32_t v,uint32_t a,uint32_t v_min)
     for (uint16_t i = 1; i < 5000; i++)
     {
         // tmp = (-1 + sqrt(1 + 4*a*tmp_a*tmp_a)) / (2*a*tmp_a)
-        tmp = (-1.0d + sqrt(1.0d + (4.0d * (double)_a * tmp_a * tmp_a))) / (2.0d * (double)_a * tmp_a);
+        //tmp = (-1.0d + sqrt(1.0d + (4.0d * (double)_a * tmp_a * tmp_a))) / (2.0d * (double)_a * tmp_a);
+        tmp = (-((double)_a*tmp_a+2/tmp_a) + sqrt(((double)_a*tmp_a+2/tmp_a)^2+8.0d*(double)_a)) / (2.0d * (double)_a);
+        
         lookup_timer[i] = (uint16_t)((tmp + rest) * 1000000.0f + 0.5f); // Timer value in microseconds
 
         // condition to exit the loop if the desired speed is reached
