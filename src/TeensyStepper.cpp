@@ -65,14 +65,18 @@ void TeensyStepper::setDirection(int8_t dir) {
 
     if (dir==1)
     {
+        noInterrupts(); // ensure atomic update of direction and pin state
         _direction=1;
         digitalWriteFast(_dirPin, HIGH);
+        interrupts();
         delayMicroseconds(3); // Datasheet delay for direction change (have to be longer than 2 mus)
     }
     else
     {
+        noInterrupts(); // ensure atomic update of direction and pin state
         _direction=-1;
         digitalWriteFast(_dirPin, LOW);
+        interrupts();
         delayMicroseconds(3); // Datasheet delay for direction change (have to be longer than 2 mus)
     }
 }
@@ -151,12 +155,15 @@ void TeensyStepper::setPosition(int32_t pos) {
 /// @param v Velocity in microsteps/s (positive=forward, negative=backward)
 /// @return true if motion started, false if motor busy or velocity invalid
 bool TeensyStepper::moveSlow(int32_t v){
+    noInterrupts(); // ensure atomic update of direction and pin state
     v*=2; // convert microsteps/s to flanken/s
     if (commands[_command_index].type!='n')
     {
+        interrupts();
         return false; // motor is busy
     }
     if ((uint32_t)abs(v)>_v_min || v==0){
+        interrupts();
         return false; // speed too high
     }
    if (v<0){
@@ -170,18 +177,26 @@ bool TeensyStepper::moveSlow(int32_t v){
     _step=!_step;
     digitalWriteFast(_stepPin, _step);
     _pos+=_direction;
+    interrupts();
     return true;
 }
 
 /// @brief Stops all motion immediately.
 /// Disables timer interrupt and resets command queue to idle state.
 void TeensyStepper::NotStopp(){
+    noInterrupts();
     _timer.end();
     commands[0].type='n'; // set command to no operation
     _command_index=0;
-}
+    interrupts();
+}   
 
 void TeensyStepper::moveToPosition(int32_t pos) {
+    // --- KRITISCHER BEREICH ANFANG ---
+    // Wir sperren die Interrupts sofort, damit der Timer-Interrupt 
+    // keine halbfertig geschriebenen Befehls-Queues liest.
+    noInterrupts();     
+
     _posSoll=pos*2-_posOffset;
     int32_t value_i=commands[_command_index].value_i; // current timer index
     switch (commands[_command_index].type)
@@ -189,11 +204,11 @@ void TeensyStepper::moveToPosition(int32_t pos) {
     case 's':
     /* set direction */
     // we doesn't know the new direcktion yet, so we have to wait
-    noInterrupts();
+   
     // kritischer Code hier
     commands[0].type='w';
     _command_index=0;
-    interrupts();
+  
     value_i=0; 
         // continue with next case, like a start at acceleration with index 0
     case 'a':
@@ -211,11 +226,15 @@ void TeensyStepper::moveToPosition(int32_t pos) {
                 // trapezoidal profile
                 
                 commands[0].value_i=value_i; //from current element of lookup table
+                if (commands[0].value_i < 0) commands[0].value_i = 0; // Unterlauf-Schutz
+
                 commands[0].value_s=lookup_size; // to the end of the lookup table
                 commands[0].type='a'; // accelerate set typ at last to not interfere with isr
                 _command_index=0;
                 commands[1].type='c'; // coast
                 commands[1].value_s=_remainingSteps-2*(lookup_size+2)+(value_i);
+                if (commands[1].value_s < 0) commands[1].value_s = 0; // Unterlauf-Schutz
+
                 commands[2].type='d'; // decelerate
                 commands[2].value_i=lookup_size;
                 commands[2].value_s=0;
@@ -226,11 +245,17 @@ void TeensyStepper::moveToPosition(int32_t pos) {
                 // triangular profile
                 
                 commands[0].value_i=value_i;
+                if (commands[0].value_i < 0) commands[0].value_i = 0; // Unterlauf-Schutz
+
                 commands[0].value_s=(_remainingSteps+value_i)/2-2; // lookup table index start at 0
+                if (commands[0].value_s < 0) commands[0].value_s = 0; // Unterlauf-Schutz
+
                 commands[0].type='a'; // accelerate set typ at last to not interfere with isr
                 _command_index=0;
                 commands[1].type='d'; // decelerate
                 commands[1].value_i=(_remainingSteps+value_i)-4-commands[0].value_s;
+                if (commands[1].value_i < 0) commands[1].value_i = 0; // Unterlauf-Schutz
+
                 commands[1].value_s=0;
                 commands[2].type='n'; // no operation
             }
@@ -240,6 +265,8 @@ void TeensyStepper::moveToPosition(int32_t pos) {
             // direction change necessary
             commands[0].type='d'; // decelerate
             commands[0].value_i=value_i-1;
+            if (commands[0].value_i < 0) commands[0].value_i = 0; // Unterlauf-Schutz
+
             commands[0].value_s=0;
             _command_index=0;
             commands[1].type='s'; // set direction
@@ -254,6 +281,8 @@ void TeensyStepper::moveToPosition(int32_t pos) {
                 commands[2].value_s=lookup_size; // to the end of the lookup table
                 commands[3].type='c'; // coast
                 commands[3].value_s=_remainingSteps-2*(lookup_size+2);
+                if (commands[3].value_s < 0) commands[3].value_s = 0; // Unterlauf-Schutz
+
                 commands[4].type='d'; // decelerate
                 commands[4].value_i=lookup_size;
                 commands[4].value_s=0;
@@ -264,8 +293,12 @@ void TeensyStepper::moveToPosition(int32_t pos) {
                 commands[2].type='a'; // accelerate 
                 commands[2].value_i=0;
                 commands[2].value_s=(_remainingSteps-2)/2; // lookup table index start at 0
+                if (commands[2].value_s < 0) commands[2].value_s = 0; // Unterlauf-Schutz
+                
                 commands[3].type='d'; // decelerate
                 commands[3].value_i=(_remainingSteps-2)-commands[2].value_s;
+                if (commands[3].value_i < 0) commands[3].value_i = 0; // Unterlauf-Schutz
+
                 commands[3].value_s=0;
                 commands[4].type='n'; // no operation
             }
@@ -284,6 +317,8 @@ void TeensyStepper::moveToPosition(int32_t pos) {
                         
             commands[0].type='c'; // coast
             commands[0].value_s=_remainingSteps-lookup_size-3;
+            if (commands[0].value_s < 0) commands[0].value_s = 0; // Unterlauf-Schutz
+
             _command_index=0;
             commands[1].type='d'; // decelerate
             commands[1].value_i=lookup_size;
@@ -312,6 +347,8 @@ void TeensyStepper::moveToPosition(int32_t pos) {
                 commands[2].value_s=lookup_size; // to the end of the lookup table
                 commands[3].type='c'; // coast
                 commands[3].value_s=_remainingSteps-2*(lookup_size);
+                if (commands[3].value_s < 0) commands[3].value_s = 0; // Unterlauf-Schutz
+
                 commands[4].type='d'; // decelerate
                 commands[4].value_i=lookup_size;
                 commands[4].value_s=0;
@@ -322,8 +359,12 @@ void TeensyStepper::moveToPosition(int32_t pos) {
                 commands[2].type='a'; // accelerate 
                 commands[2].value_i=0;
                 commands[2].value_s=(_remainingSteps)/2; // lookup table index start at 0
+                if (commands[2].value_s < 0) commands[2].value_s = 0; // Unterlauf-Schutz
+
                 commands[3].type='d'; // decelerate
                 commands[3].value_i=(_remainingSteps)-commands[2].value_s;
+                if (commands[3].value_i < 0) commands[3].value_i = 0; // Unterlauf-Schutz
+
                 commands[3].value_s=0;
                 commands[4].type='n'; // no operation
             }
@@ -346,10 +387,14 @@ void TeensyStepper::moveToPosition(int32_t pos) {
                 // trapezoidal profile
                 commands[0].type='a'; // accelerate 
                 commands[0].value_i=value_i; //from current element of lookup table
+                if (commands[0].value_i < 0) commands[0].value_i = 0; // Unterlauf-Schutz
+
                 commands[0].value_s=lookup_size; // to the end of the lookup table
                 _command_index=0;
                 commands[1].type='c'; // coast
                 commands[1].value_s=_remainingSteps-2*(lookup_size+2)+(value_i);
+                if (commands[1].value_s < 0) commands[1].value_s = 0; // Unterlauf-Schutz
+
                 commands[2].type='d'; // decelerate
                 commands[2].value_i=lookup_size;
                 commands[2].value_s=0;
@@ -360,10 +405,16 @@ void TeensyStepper::moveToPosition(int32_t pos) {
                 // triangular profile
                 commands[0].type='a'; // accelerate 
                 commands[0].value_i=value_i;
+                if (commands[0].value_i < 0) commands[0].value_i = 0; // Unterlauf-Schutz
+
                 commands[0].value_s=(_remainingSteps+value_i)/2-2; // lookup table index start at 0
+                if (commands[0].value_s < 0) commands[0].value_s = 0; // Unterlauf-Schutz
+                
                 _command_index=0;
                 commands[1].type='d'; // decelerate
                 commands[1].value_i=(_remainingSteps+value_i)-4-commands[0].value_s;
+                if (commands[1].value_i < 0) commands[1].value_i = 0; // Unterlauf-Schutz
+
                 commands[1].value_s=0;
                 commands[2].type='n'; // no operation
             }
@@ -373,6 +424,8 @@ void TeensyStepper::moveToPosition(int32_t pos) {
             // direction change necessary
             commands[0].type='d'; // decelerate
             commands[0].value_i=value_i-1;
+            if (commands[0].value_i < 0) commands[0].value_i = 0; // Unterlauf-Schutz
+
             commands[0].value_s=0;
             _command_index=0;
             commands[1].type='s'; // set direction
@@ -387,6 +440,8 @@ void TeensyStepper::moveToPosition(int32_t pos) {
                 commands[2].value_s=lookup_size; // to the end of the lookup table
                 commands[3].type='c'; // coast
                 commands[3].value_s=_remainingSteps-2*(lookup_size+1);
+                if (commands[3].value_s < 0) commands[3].value_s = 0; // Unterlauf-Schutz
+
                 commands[4].type='d'; // decelerate
                 commands[4].value_i=lookup_size;
                 commands[4].value_s=0;
@@ -397,8 +452,12 @@ void TeensyStepper::moveToPosition(int32_t pos) {
                 commands[2].type='a'; // accelerate 
                 commands[2].value_i=0;
                 commands[2].value_s=(_remainingSteps-2)/2; // lookup table index start at 0
+                if (commands[2].value_s < 0) commands[2].value_s = 0; // Unterlauf-Schutz
+
                 commands[3].type='d'; // decelerate
                 commands[3].value_i=(_remainingSteps-2)-commands[2].value_s;
+                if (commands[3].value_i < 0) commands[3].value_i = 0; // Unterlauf-Schutz
+
                 commands[3].value_s=0;
                 commands[4].type='n'; // no operation
             }
@@ -410,7 +469,10 @@ void TeensyStepper::moveToPosition(int32_t pos) {
         if(true){
         _remainingSteps=abs(_posSoll - _pos);
         //Serial.println(_remainingSteps);
-        if(_remainingSteps<4) return; // already at position, or too close for a movement
+        if(_remainingSteps<4){
+          interrupts();
+          return;
+        }  // already at position, or too close for a movement
     // ( shut be not smaller than 4, because of the algorithm of the triangular profile)
     
         if (_posSoll>_pos){setDirection(1);}
@@ -425,6 +487,8 @@ void TeensyStepper::moveToPosition(int32_t pos) {
         commands[0].value_s=lookup_size; // to the end of the lookup table
         commands[1].type='c'; // coast
         commands[1].value_s=_remainingSteps-2*(lookup_size+2);
+        if (commands[1].value_s < 0) commands[1].value_s = 0; // Unterlauf-Schutz
+
         commands[2].type='d'; // decelerate
         commands[2].value_i=lookup_size;
         commands[2].value_s=0;
@@ -435,8 +499,12 @@ void TeensyStepper::moveToPosition(int32_t pos) {
         commands[0].type='a'; // accelerate 
         commands[0].value_i=0;
         commands[0].value_s=(_remainingSteps-2)/2; // lookup table index start at 0
+        if (commands[0].value_s < 0) commands[0].value_s = 0; // Unterlauf-Schutz
+
         commands[1].type='d'; // decelerate
         commands[1].value_i=(_remainingSteps-2)-commands[0].value_s-1;
+        if (commands[1].value_i < 0) commands[1].value_i = 0; // Unterlauf-Schutz
+        
         commands[1].value_s=0;
         commands[2].type='n'; // no operation
     }
@@ -449,15 +517,19 @@ void TeensyStepper::moveToPosition(int32_t pos) {
 
     _timer.update(lookup_timer[commands[_command_index].value_i]);
     commands[_command_index].value_i++; // next timer value index
+    // Wichtig: Interrupts wieder einschalten vor dem vorzeitigen Return!
+    interrupts();
     return;
     }
     default:
         break;
     }
+    interrupts();
     
 }
 // (static trampoline-based ISRs are used; per-instance trampolines call isrHandler)
 void TeensyStepper::isrHandler() {
+    noInterrupts();
     _step=!_step;
     digitalWriteFast(_stepPin, _step);
     _pos+=_direction;
@@ -478,6 +550,7 @@ void TeensyStepper::isrHandler() {
             if (commands[_command_index].value_i<=commands[_command_index].value_s){
                 _timer.update(lookup_timer[commands[_command_index].value_i]);
                 commands[_command_index].value_i++; // next timer value index
+                interrupts();
                 return;
             } else {
                 // command finished, shift commands
@@ -491,6 +564,7 @@ void TeensyStepper::isrHandler() {
             if (commands[_command_index].value_s>0){
                 _timer.update(_t_min);
                 commands[_command_index].value_s--;
+                interrupts();
                 return;
             } else {
                 // command finished, shift commands
@@ -504,13 +578,14 @@ void TeensyStepper::isrHandler() {
             if (commands[_command_index].value_i>=commands[_command_index].value_s){
                 _timer.update(lookup_timer[commands[_command_index].value_i]);
                 commands[_command_index].value_i--; // next timer value index
+                interrupts();
                 return;
             } else {
                 // command finished, shift commands
                 _command_index++;
                 // if next command is 'n' or 's', handle accordingly
-                if (commands[_command_index].type == 'n') { return; }
-                if (commands[_command_index].type == 's') { _timer.update(6); return; }
+                if (commands[_command_index].type == 'n') { interrupts(); return; }
+                if (commands[_command_index].type == 's') { _timer.update(6); interrupts();  return; }
                 restart = true;
             }
             break;
@@ -537,13 +612,16 @@ void TeensyStepper::isrHandler() {
         case 'n':
             // no operation, stop the timer
             _timer.end();
+            interrupts();
             return;
 
         default:
             break;
         }
     } while (restart);
+    interrupts();
     return;
+    
     
 }
 

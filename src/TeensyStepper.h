@@ -53,6 +53,10 @@ public:
     void NotStopp();
 
     bool isMoving() const { return commands[_command_index].type != 'n'; } // true if a command is active
+    char getCurrentCommandType() const { return commands[_command_index].type; } // returns current command type
+    int32_t getCurrentCommandValueI() const { return commands[_command_index].value_i; } // returns current command value
+    int32_t getCurrentCommandValueS() const { return commands[_command_index].value_s; } // returns current command secondary value 
+    int get_CommandIndex() const { return _command_index; } // returns current command index in queue
 
 private:
     uint8_t _stepPin;                               ///< GPIO pin connected to stepper driver STEP input
